@@ -734,16 +734,17 @@ const samp=(P,st=3)=>{const o=[];let d=0;for(let i=1;i<P.length;i++){const a=P[i
 const tHue=t=>120*(1-Math.min(1,t/4)); // green (clear) → red (4+ weighted threats overlapping)
 // vertical wall from the ground up to CUR above it under the route, coloured by threat: shows where the route rides valleys / skirts threats
 const CUR=8;
-function curtain(P){const pos=[],col=[],idx=[],c=new THREE.Color();
-  samp(P).forEach((s,i)=>{const h=hAt(s.x,s.y);pos.push(s.x,h,s.y,s.x,h+CUR,s.y);c.setHSL(tHue(s.t)/360,.85,.5);col.push(c.r*.6,c.g*.6,c.b*.6,c.r,c.g,c.b);
+function curtain(P,top=CUR){const pos=[],col=[],idx=[],c=new THREE.Color();
+  samp(P).forEach((s,i)=>{const h=hAt(s.x,s.y);pos.push(s.x,h,s.y,s.x,h+top,s.y);c.setHSL(tHue(s.t)/360,.85,.5);col.push(c.r*.6,c.g*.6,c.b*.6,c.r,c.g,c.b);
     if(i){const a=2*i-2;idx.push(a,a+2,a+1,a+1,a+2,a+3)}});
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setIndex(idx);
   return new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.55,side:THREE.DoubleSide,depthWrite:false}))}
 // 2D strip under the 3D view: terrain profile along the active route, threat per km, helo position
 const M_PER=30; // shortcut: VZ=45 ≈ 1350 m top peak at ~x10 exaggeration; metres are approximate until a real DEM is used
 function drawProf(){const cv=$('v3prof'),m=mission,lp=m&&show.route&&sv('plan')&&(m.best||m.plans[m.prev]);cv.hidden=!lp;if(!lp)return;
-  if(!v3.pr||v3.pr.P!==lp.route)v3.pr={P:lp.route,S:samp(lp.route,2)};
-  const S=v3.pr.S,L=S[S.length-1].d,d=devicePixelRatio||1,r=cv.getBoundingClientRect();
+  // UGV method: final segment is the car leg LZ→pilot, appended after the helo route (which ends at the LZ)
+  if(!v3.pr||v3.pr.P!==lp.route)v3.pr={P:lp.route,S:samp(lp.ugv?[...lp.route,m.p]:lp.route,2)};
+  const S=v3.pr.S,L=S[S.length-1].d,Lh=lp.len,d=devicePixelRatio||1,r=cv.getBoundingClientRect();
   if(cv.width!==Math.round(r.width*d)){cv.width=r.width*d;cv.height=r.height*d}
   const x=cv.getContext('2d'),w=r.width,h=r.height,l=46,rt=12,t=24,b=20,top=Math.max(10,...S.map(s=>hAt(s.x,s.y)))*1.15,
     X=v=>l+v/L*(w-l-rt),Y=v=>h-b-v/top*(h-t-b);
@@ -751,11 +752,14 @@ function drawProf(){const cv=$('v3prof'),m=mission,lp=m&&show.route&&sv('plan')&
   for(let i=1;i<S.length;i++){const a=S[i-1],c=S[i];x.fillStyle=`hsl(${tHue(a.t)},85%,50%)`;x.fillRect(X(a.d),t-8,X(c.d)-X(a.d)+.5,5); // threat strip
     if(a.t){x.globalAlpha=.18;x.fillRect(X(a.d),t,X(c.d)-X(a.d)+.5,h-t-b);x.globalAlpha=1}}
   x.beginPath();x.moveTo(X(0),Y(0));S.forEach(s=>x.lineTo(X(s.d),Y(hAt(s.x,s.y))));x.lineTo(X(L),Y(0));x.fillStyle='#8a7a5c';x.fill();
-  x.beginPath();S.forEach((s,i)=>x[i?'lineTo':'moveTo'](X(s.d),Y(hAt(s.x,s.y)+ALT)));x.strokeStyle=m.best?'#2dd4ef':'#f5a524';x.lineWidth=1.5;x.stroke();
+  const line=(Q,dz,c)=>{x.beginPath();Q.forEach((s,i)=>x[i?'lineTo':'moveTo'](X(s.d),Y(hAt(s.x,s.y)+dz)));x.strokeStyle=c;x.lineWidth=1.5;x.stroke()};
+  line(S.filter(s=>s.d<=Lh+1e-6),ALT,m.best?'#2dd4ef':'#f5a524');
+  if(lp.ugv){line(S.filter(s=>s.d>=Lh-1e-6),0,'#3ddc84');x.strokeStyle='#3ddc84';x.beginPath();x.moveTo(X(Lh),t);x.lineTo(X(Lh),h-b);x.stroke();
+    x.fillStyle='#3ddc84';x.textAlign='center';x.fillText(`LZ · רכב בלתי מאויש ${fmt(km(L-Lh))} ק"מ`,Math.min(X(Lh),w-rt-90),t+12)}
   x.fillStyle='#8b929c';x.textAlign='right';for(const v of[0,top/2/1.15,top/1.15])x.fillText(`${Math.round(v*M_PER/50)*50} מ'`,l-4,Y(v)+4);
   x.textAlign='left';x.fillText('בסיס',l,h-5);x.textAlign='right';x.fillText(`נוטש · ${fmt(km(L))} ק"מ`,w-rt,h-5);
   x.fillStyle='#e6e8eb';x.fillText(`פרופיל מסלול ${lp.h.id} — ${fmt(km(inThreatLen(lp.route)))} ק"מ בטווח איום, שיא ${Math.round(Math.max(...S.map(s=>hAt(s.x,s.y)))*M_PER)} מ'`,w-rt,13);
-  const hd=m.phase==='enroute'?m.hd:m.phase==='rtb'?L-m.hd:null;
+  const cp=lp.ugv&&carPos(m),hd=m.phase==='enroute'?m.hd:m.phase==='rtb'?Lh-m.hd:cp?Lh+dist(lp.lz,cp):null;
   if(hd!=null){x.strokeStyle='#fff';x.setLineDash([3,3]);x.beginPath();x.moveTo(X(hd),t);x.lineTo(X(hd),h-b);x.stroke();x.setLineDash([])}}
 // objects that only change with the scenario / mission / layer toggles; rebuilt when any of those change
 function build3d(){
@@ -773,7 +777,7 @@ function build3d(){
       if(sv('div'))m.div.forEach(q=>at(new THREE.Mesh(new THREE.SphereGeometry(2.5,10,8),mat3(0xff6a2b)),q,2));
       const lp=m.best||m.plans[m.prev];if(lp&&lp.ugv){at(new THREE.Mesh(new THREE.CylinderGeometry(3.5,3.5,.4,24),mat3(0x3ddc84)),lp.lz,.2);G.add(tube([lp.lz,m.p],0x3ddc84,.3,.5))}
       if(m.best)G.add(tube(m.best.route,0x2dd4ef));else{m.plans.forEach((pl,i)=>i!==m.prev&&G.add(tube(pl.route,0x2dd4ef,.25)));if(m.prev!=null)G.add(tube(m.plans[m.prev].route,0xf5a524,.6))}
-      if(lp)G.add(curtain(lp.route))}}
+      if(lp){G.add(curtain(lp.route));if(lp.ugv)G.add(curtain([lp.lz,m.p],3))}}}
   return G;
 }
 function draw3d(){
